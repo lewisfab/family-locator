@@ -318,10 +318,34 @@ class FamilyLocator:
         if not svc:
             return
         self._rechecked[mid] = now
-        _LOGGER.debug("Rechecking %s through %s", mid, svc)
+        # command_update_sensors is Android-only: the iPhone app shows it as a normal notification every
+        # time. On iPhone, request_location_update is silent and makes the app report in the same way.
+        msg = "request_location_update" if self._companion_is_ios(m) else "command_update_sensors"
+        _LOGGER.debug("Rechecking %s through %s (%s)", mid, svc, msg)
         self.hass.async_create_task(
-            self.hass.services.async_call("notify", svc, {"message": "command_update_sensors"}, blocking=False)
+            self.hass.services.async_call("notify", svc, {"message": msg}, blocking=False)
         )
+
+    def _companion_is_ios(self, m: dict[str, Any]) -> bool:
+        """Whether the member's Home Assistant app (see _companion) runs on an iPhone or iPad."""
+        st = self.hass.states.get(m.get("person") or "")
+        if st is None:
+            return False
+        ent_reg = er.async_get(self.hass)
+        dev_reg = dr.async_get(self.hass)
+        for trk in st.attributes.get("device_trackers", []):
+            e = ent_reg.async_get(trk)
+            if not e or e.platform != "mobile_app" or not e.device_id:
+                continue
+            entry = self.hass.config_entries.async_get_entry(e.config_entry_id) if e.config_entry_id else None
+            os_name = str((entry.data.get("os_name") if entry else "") or "").lower()
+            if os_name:
+                return os_name in ("ios", "ipados")
+            dev = dev_reg.async_get(e.device_id)
+            if not dev:
+                return False
+            return (dev.manufacturer or "").lower() == "apple" or (dev.model or "").lower().startswith(("iphone", "ipad"))
+        return False
 
     # ---------- drive home by road ----------
     ROUTERS = (
